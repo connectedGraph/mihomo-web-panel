@@ -1,0 +1,16 @@
+[Unit]
+Description=mihomo per-app proxy web panel (port 9091)
+After=network-online.target
+Wants=network-online.target
+# 不因短时间反复失败被永久停用：内核还没起来时面板每 2s 重连，不需要人工干预
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 /usr/local/bin/mihomo-panel
+Restart=always
+RestartSec=2
+# 面板是 user 服务，只监听 127.0.0.1，不需要 root
+
+[Install]
+WantedBy=default.target

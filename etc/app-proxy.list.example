@@ -1,0 +1,18 @@
+# 由 mihomo 面板维护：每行一个进程名；前缀 ! 表示强制直连
+#
+# 进程名是内核看到的进程名：
+#   Linux   /proc/<pid>/comm，截断到 15 字符，不带路径。Chrome 是 chrome，
+#           钉钉是 com.alibabainc.（全名 com.alibabainc.dingtalk 被截断）
+#   Windows 是 exe 文件名，例如 chrome.exe、QQ.exe、WeChat.exe、steam.exe
+# 拿不准就打开面板，从「运行中的程序」里勾 —— 面板列出的名字就是内核能匹配到的名字。
+#
+# 下面是一份常见默认值，按需增删（Windows 把名字换成 *.exe）：
+chrome
+firefox
+Telegram
+code
+git
+curl
+!qq
+!wechat
+!steam

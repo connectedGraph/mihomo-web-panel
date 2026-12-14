@@ -1,0 +1,14 @@
+[Unit]
+Description=mihomo self-healing guard (probe -> auto failover, fallback to direct + TUN off)
+After=network-online.target mihomo.service
+Wants=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 /usr/local/bin/mihomo-guard
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

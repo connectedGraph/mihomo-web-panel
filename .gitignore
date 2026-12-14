@@ -1,0 +1,15 @@
+# 构建产物与依赖
+web/node_modules/
+webui/dist/
+webui/*.tgz
+__pycache__/
+*.pyc
+
+# 用户配置（含订阅地址与节点凭据，绝不入库）
+etc/config.py
+etc/*.local.py
+
+# 运行时文件
+*.log
+*.tmp
+config.yaml.last

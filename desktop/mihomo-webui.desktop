@@ -1,0 +1,10 @@
+[Desktop Entry]
+Name=mihomo 官方 WebUI
+Name[en]=mihomo Official WebUI (MetaCubeXD)
+Comment=官方面板：节点 / 策略组 / 连接 / 规则
+Exec=xdg-open http://127.0.0.1:9090/ui/
+Terminal=false
+Type=Application
+Icon=network-workgroup
+Categories=Network;Settings;
+Keywords=mihomo;clash;metacubexd;dashboard;proxy;

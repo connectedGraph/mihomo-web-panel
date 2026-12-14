@@ -1,0 +1,34 @@
+# mihomo 自愈守护配置（KEY=VALUE，# 注释）
+# 运行位置：<mihomo 工作目录>/guard.conf（安装脚本会从本示例复制）
+# 改完执行：sudo systemctl restart mihomo-guard
+
+# 探针目标：经代理访问它，覆盖 TLS 全链路。选一个国内不一定通、海外稳定可达的地址。
+PROBE_URL=https://www.google.com/generate_204
+
+# 代理地址（mixed-port）
+PROXY=http://127.0.0.1:7890
+
+# 策略组名（切换节点用）
+GROUP=SELECT
+
+# 只在这些节点里挑（名字前缀），留空 = 该组全部节点
+NODE_PREFIX=
+
+# normal 状态探测间隔（秒）
+INTERVAL=15
+# degraded 状态探测间隔（秒）
+DEGRADED_INTERVAL=30
+
+# 连续失败多少次才触发降级（防止偶发抖动）
+FAIL_THRESHOLD=3
+# 降级后连续探到活节点多少次才恢复
+RECOVER_THRESHOLD=2
+
+# 探针超时 / 单节点测速超时（秒）
+PROBE_TIMEOUT=6
+NODE_TIMEOUT=4
+
+# 1=连续失败时先自动切到最快的健康节点（切得到就不降级）
+AUTO_FAILOVER=1
+# 1=恢复后自动切回 rule + 开 TUN
+AUTO_RESTORE=1

@@ -1,0 +1,9 @@
+[Unit]
+Description=mihomo subscription update (fetch -> inject local rules -> test -> hot reload)
+After=network-online.target mihomo.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /usr/local/bin/mihomo-update
+# 订阅更新失败不拖垮系统，日志看 journalctl -u mihomo-update

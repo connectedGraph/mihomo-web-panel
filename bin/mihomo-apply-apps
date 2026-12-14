@@ -1,0 +1,76 @@
+#!/usr/bin/env python3
+"""把进程分流清单（及全部本地定制）重新注入当前 config.yaml，测试通过后热重载。
+
+面板的「应用并热重载」按钮就是调用本脚本；改完 app-proxy.list 也可以直接跑。
+
+热重载只对新连接生效：Chrome 这类 HTTP/2 keep-alive、QUIC 长连接会继续走旧规则，
+表现为「改了直连却仍在走代理 / 一半代理一半直连」。所以重载成功后还会主动断开
+清单里出现过的进程的现存连接，强制它们按新规则重连。
+
+用法：
+    mihomo-apply-apps            # 注入 + 测试 + 热重载
+    mihomo-apply-apps --dry-run  # 只打印注入后的配置
+"""
+import os
+import shutil
+import sys
+import tempfile
+
+HERE = os.path.dirname(os.path.realpath(__file__))
+REPO = os.path.dirname(HERE)
+sys.path.insert(0, os.path.join(REPO, "lib"))
+
+import apply_custom  # noqa: E402
+import mihomo_common as common  # noqa: E402
+import panelconfig  # noqa: E402
+
+CONF = panelconfig.cfg()
+
+
+def main(argv):
+    cfg_path = CONF["CONFIG_YAML"]
+    dry = "--dry-run" in argv
+    if not os.path.isfile(cfg_path):
+        sys.stderr.write("找不到 %s\n" % cfg_path)
+        return 1
+
+    old_text = open(cfg_path, encoding="utf-8").read()
+    new_text = apply_custom.apply(old_text, CONF)
+    if dry:
+        sys.stdout.write(new_text)
+        return 0
+
+    tmp_fd, tmp_path = tempfile.mkstemp(suffix=".yaml")
+    os.close(tmp_fd)
+    try:
+        with open(tmp_path, "w", encoding="utf-8") as fh:
+            fh.write(new_text)
+        ok, msg = common.test_config(CONF, tmp_path)
+        if not ok:
+            sys.stderr.write("配置测试失败：\n%s\n" % msg[-800:])
+            return 1
+        st = os.stat(cfg_path)
+        shutil.copy2(cfg_path, cfg_path + ".last")
+        shutil.copyfile(tmp_path, cfg_path)
+        try:
+            os.chmod(cfg_path, st.st_mode & 0o777)
+        except OSError:
+            pass
+    finally:
+        try:
+            os.unlink(tmp_path)
+        except OSError:
+            pass
+
+    try:
+        common.reload_config(CONF, cfg_path)
+    except Exception as e:  # noqa: BLE001
+        sys.stderr.write("配置已写入，但热重载失败（内核未运行？）：%r\n" % e)
+        return 2
+    closed = common.close_stale_conns(CONF, old_text, new_text)
+    print("已应用并热重载" + ("（关闭 %d 条旧连接）" % closed if closed else ""))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
