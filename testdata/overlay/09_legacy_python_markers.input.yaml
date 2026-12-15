@@ -1,0 +1,42 @@
+mixed-port: 7890
+bind-address: 127.0.0.1
+# >>> mihomo-managed (tun) >>>
+tun:
+    enable: true
+    stack: gvisor
+# <<< mihomo-managed (tun) <<<
+external-controller: 127.0.0.1:9090
+mode: rule
+dns:
+  enable: true
+  enhanced-mode: fake-ip
+  fake-ip-filter:
+    - '*.lan'
+    # >>> mihomo-managed (doubao-fakeip) >>>
+    - '*.doubao.com'
+    # <<< mihomo-managed (doubao-fakeip) <<<
+proxies:
+  - name: Legacy-Node
+    type: ss
+    server: 8.8.8.8
+    port: 443
+    cipher: aes-128-gcm
+    password: pwd
+proxy-groups:
+  - name: SELECT
+    type: select
+    proxies:
+      - Legacy-Node
+rules:
+  # >>> mihomo-managed (local) >>>
+  - 'DOMAIN,localhost,DIRECT'
+  - 'IP-CIDR,127.0.0.0/8,DIRECT,no-resolve'
+  # <<< mihomo-managed (local) <<<
+  # >>> mihomo-managed (app-direct) >>>
+  - 'PROCESS-NAME,old-direct-app,DIRECT'
+  # <<< mihomo-managed (app-direct) <<<
+  - DOMAIN-SUFFIX,keep-native.org,DIRECT
+  # >>> mihomo-managed (app-proxy) >>>
+  - 'PROCESS-NAME,old-proxy-app,SELECT'
+  # <<< mihomo-managed (app-proxy) <<<
+  - MATCH,SELECT

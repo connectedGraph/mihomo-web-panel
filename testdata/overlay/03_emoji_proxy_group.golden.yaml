@@ -1,0 +1,80 @@
+mixed-port: 7890
+mode: rule
+proxies:
+  - name: "\U0001F1ED\U0001F1F0 香港 01"
+    type: ss
+    server: 1.1.1.1
+    port: 443
+    cipher: aes-128-gcm
+    password: pwd
+  - name: "\U0001F1FA\U0001F1F8 美国 01"
+    type: ss
+    server: 2.2.2.2
+    port: 443
+    cipher: aes-128-gcm
+    password: pwd
+proxy-groups:
+  - name: 自动选择
+    type: url-test
+    proxies:
+      - "\U0001F1ED\U0001F1F0 香港 01"
+      - "\U0001F1FA\U0001F1F8 美国 01"
+  - name: "\U0001F680 节点选择"
+    type: select
+    proxies:
+      - "\U0001F1FA\U0001F1F8 美国 01"
+      - 自动选择
+      - "\U0001F1ED\U0001F1F0 香港 01"
+      - DIRECT
+rules:
+  # >>> mihomo-managed (local-direct) >>>
+  - DOMAIN,localhost,DIRECT
+  - DOMAIN-SUFFIX,local,DIRECT
+  - IP-CIDR,127.0.0.0/8,DIRECT,no-resolve
+  - IP-CIDR,::1/128,DIRECT,no-resolve
+  - IP-CIDR,10.0.0.0/8,DIRECT,no-resolve
+  - IP-CIDR,172.16.0.0/12,DIRECT,no-resolve
+  - IP-CIDR,192.168.0.0/16,DIRECT,no-resolve
+  - IP-CIDR,169.254.0.0/16,DIRECT,no-resolve
+  # <<< mihomo-managed (local-direct) <<<
+
+  # >>> mihomo-managed (priority-domains-proxy) >>>
+  - "DOMAIN-SUFFIX,google.com,\U0001F680 节点选择"
+  - "DOMAIN-SUFFIX,google.cn,\U0001F680 节点选择"
+  - "DOMAIN-SUFFIX,g.cn,\U0001F680 节点选择"
+  - "DOMAIN-SUFFIX,gstatic.com,\U0001F680 节点选择"
+  - "DOMAIN-SUFFIX,gstatic.cn,\U0001F680 节点选择"
+  - "DOMAIN-SUFFIX,ggpht.com,\U0001F680 节点选择"
+  - "DOMAIN-SUFFIX,gvt1.com,\U0001F680 节点选择"
+  - "DOMAIN-SUFFIX,gvt2.com,\U0001F680 节点选择"
+  - "DOMAIN-SUFFIX,android.com,\U0001F680 节点选择"
+  - "DOMAIN-SUFFIX,chatgpt.com,\U0001F680 节点选择"
+  - "DOMAIN-SUFFIX,openai.com,\U0001F680 节点选择"
+  - "DOMAIN-SUFFIX,oaistatic.com,\U0001F680 节点选择"
+  - "DOMAIN-SUFFIX,oaiusercontent.com,\U0001F680 节点选择"
+  - "DOMAIN-SUFFIX,github.com,\U0001F680 节点选择"
+  - "DOMAIN-SUFFIX,githubusercontent.com,\U0001F680 节点选择"
+  - "DOMAIN-SUFFIX,githubassets.com,\U0001F680 节点选择"
+  # <<< mihomo-managed (priority-domains-proxy) <<<
+
+  # >>> mihomo-managed (app-direct) >>>
+  - PROCESS-NAME,qq,DIRECT
+  # <<< mihomo-managed (app-direct) <<<
+
+  - DOMAIN-SUFFIX,baidu.com,DIRECT
+  # >>> mihomo-managed (app-proxy) >>>
+  - "PROCESS-NAME,chrome,\U0001F680 节点选择"
+  # <<< mihomo-managed (app-proxy) <<<
+
+  - "MATCH,\U0001F680 节点选择"
+bind-address: 127.0.0.1
+external-controller: 127.0.0.1:9090
+external-ui: ui
+tun:
+  enable: true
+  stack: mixed
+  auto-route: true
+  auto-redirect: true
+  auto-detect-interface: true
+  dns-hijack:
+    - any:53

@@ -1,0 +1,81 @@
+mixed-port: 7890
+mode: rule
+dns:
+  enable: true
+  enhanced-mode: fake-ip
+  fake-ip-filter:
+    - '*.lan'
+    - 'localhost.ptlogin2.qq.com'
+    - '*.doubao.com'
+    - '*.doubaocdn.com'
+    - '*.zijieapi.com'
+    - '*.snssdk.com'
+    - '*.bytedance.com'
+    - '*.volces.com'
+proxies:
+  - {name: JP-Flow, type: ss, server: 3.3.3.3, port: 8388, cipher: aes-256-gcm, password: pwd}
+  - {name: SG-Flow, type: ss, server: 4.4.4.4, port: 8388, cipher: aes-256-gcm, password: pwd}
+proxy-groups:
+  - {name: SELECT, type: select, proxies: [JP-Flow, SG-Flow]}
+rules:
+  # >>> mihomo-managed (local-direct) >>>
+  - DOMAIN,localhost,DIRECT
+  - DOMAIN-SUFFIX,local,DIRECT
+  - IP-CIDR,127.0.0.0/8,DIRECT,no-resolve
+  - IP-CIDR,::1/128,DIRECT,no-resolve
+  - IP-CIDR,10.0.0.0/8,DIRECT,no-resolve
+  - IP-CIDR,172.16.0.0/12,DIRECT,no-resolve
+  - IP-CIDR,192.168.0.0/16,DIRECT,no-resolve
+  - IP-CIDR,169.254.0.0/16,DIRECT,no-resolve
+  # <<< mihomo-managed (local-direct) <<<
+
+  # >>> mihomo-managed (doubao-direct) >>>
+  - DOMAIN-SUFFIX,doubao.com,DIRECT
+  - DOMAIN-SUFFIX,doubaocdn.com,DIRECT
+  - DOMAIN-SUFFIX,zijieapi.com,DIRECT
+  - DOMAIN-SUFFIX,snssdk.com,DIRECT
+  - DOMAIN-SUFFIX,bytedance.com,DIRECT
+  - DOMAIN-SUFFIX,volces.com,DIRECT
+  - DOMAIN-SUFFIX,volcengine.com,DIRECT
+  # <<< mihomo-managed (doubao-direct) <<<
+
+  # >>> mihomo-managed (priority-domains-proxy) >>>
+  - DOMAIN-SUFFIX,google.com,SELECT
+  - DOMAIN-SUFFIX,google.cn,SELECT
+  - DOMAIN-SUFFIX,g.cn,SELECT
+  - DOMAIN-SUFFIX,gstatic.com,SELECT
+  - DOMAIN-SUFFIX,gstatic.cn,SELECT
+  - DOMAIN-SUFFIX,ggpht.com,SELECT
+  - DOMAIN-SUFFIX,gvt1.com,SELECT
+  - DOMAIN-SUFFIX,gvt2.com,SELECT
+  - DOMAIN-SUFFIX,android.com,SELECT
+  - DOMAIN-SUFFIX,chatgpt.com,SELECT
+  - DOMAIN-SUFFIX,openai.com,SELECT
+  - DOMAIN-SUFFIX,oaistatic.com,SELECT
+  - DOMAIN-SUFFIX,oaiusercontent.com,SELECT
+  - DOMAIN-SUFFIX,github.com,SELECT
+  - DOMAIN-SUFFIX,githubusercontent.com,SELECT
+  - DOMAIN-SUFFIX,githubassets.com,SELECT
+  # <<< mihomo-managed (priority-domains-proxy) <<<
+
+  # >>> mihomo-managed (app-direct) >>>
+  - PROCESS-NAME,qq,DIRECT
+  # <<< mihomo-managed (app-direct) <<<
+
+  - DOMAIN-SUFFIX,example.com,DIRECT
+  # >>> mihomo-managed (app-proxy) >>>
+  - PROCESS-NAME,chrome,SELECT
+  # <<< mihomo-managed (app-proxy) <<<
+
+  - MATCH,SELECT
+bind-address: 127.0.0.1
+external-controller: 127.0.0.1:9090
+external-ui: ui
+tun:
+  enable: true
+  stack: mixed
+  auto-route: true
+  auto-redirect: true
+  auto-detect-interface: true
+  dns-hijack:
+    - any:53

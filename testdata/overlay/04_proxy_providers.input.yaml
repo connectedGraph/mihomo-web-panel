@@ -1,0 +1,16 @@
+mixed-port: 7890
+mode: rule
+proxy-providers:
+  airport-main:
+    type: http
+    url: https://sub.example.com/provider.yaml
+    interval: 3600
+    path: ./providers/main.yaml
+proxy-groups:
+  - name: Proxy
+    type: select
+    use:
+      - airport-main
+rules:
+  - GEOSITE,cn,DIRECT
+  - MATCH,Proxy

@@ -2,64 +2,53 @@ import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { ArrowDownUp } from "lucide-react";
 import { Chip, Glyph } from "../stitch/components/ui";
 import { Sparkline } from "../stitch/components/Sparkline";
-import { api, type Traffic } from "../lib/api";
+import type { StreamConnStatus, Traffic } from "../lib/api";
 import { rate, size } from "../lib/format";
 
 const N = 60;
 
 /**
- * 实时流量：每秒采样 /traffic，前端维护 60 点滑窗。
- * 两条序列同一量纲，共用一条 Y 轴；悬停给出十字线与逐点读数。
+ * 实时流量：由 WebSocket/SSE stream 推送驱动，前端维护 60 点滑窗，无轮询开销。
  */
-export function TrafficCard() {
-  const [cur, setCur] = useState<Traffic>({ up: 0, down: 0, ts: 0 });
-  /* 会话累计：把每秒采样自行积分（mihomo 不提供累计值） */
+export function TrafficCard({
+  traffic,
+  memoryBytes,
+  connCount,
+  streamStatus,
+}: {
+  traffic: Traffic;
+  memoryBytes: number;
+  connCount: number;
+  streamStatus: StreamConnStatus;
+}) {
   const [total, setTotal] = useState({ up: 0, down: 0 });
   const [hist, setHist] = useState<{ up: number[]; down: number[] }>({
     down: new Array(N).fill(0),
     up: new Array(N).fill(0),
   });
-  const alive = useRef(true);
   const prevTs = useRef(0);
 
   useEffect(() => {
-    alive.current = true;
-    let timer = 0;
+    if (!traffic.ts || traffic.ts === prevTs.current) return;
+    prevTs.current = traffic.ts;
+    setTotal((t) => ({ up: t.up + (traffic.up || 0), down: t.down + (traffic.down || 0) }));
+    setHist((h) => ({
+      down: [...h.down.slice(1), traffic.down || 0],
+      up: [...h.up.slice(1), traffic.up || 0],
+    }));
+  }, [traffic]);
 
-    const tick = async () => {
-      if (document.visibilityState !== "visible") return;
-      try {
-        const d = await api<Traffic>("/api/traffic");
-        if (!alive.current) return;
-        setCur(d);
-        /* 采样约 1 秒一次，字节数即这一秒的增量。
-           先与上一帧 ts 比较，再记录 ts：反过来写会因为 setState 的
-           updater 延迟执行而永远比不中。 */
-        const fresh = d.ts && d.ts !== prevTs.current;
-        if (d.ts) prevTs.current = d.ts;
-        if (fresh) {
-          setTotal((t) => ({ up: t.up + (d.up || 0), down: t.down + (d.down || 0) }));
-        }
-        setHist((h) => ({
-          down: [...h.down.slice(1), d.down || 0],
-          up: [...h.up.slice(1), d.up || 0],
-        }));
-      } catch {
-        /* 单次采样失败不打扰用户，下一拍会自动恢复 */
-      }
-    };
-
-    void tick();
-    timer = window.setInterval(tick, 1000);
-    return () => {
-      alive.current = false;
-      window.clearInterval(timer);
-    };
-  }, []);
-
-  const peak = Math.max(...hist.down, ...hist.up,
-    // 防止空数组时 Math.max 返回 -Infinity
-    0);
+  const peak = Math.max(...hist.down, ...hist.up, 0);
+  const statusChipTone =
+    streamStatus === "live" ? "good" : streamStatus === "reconnecting" ? "warning" : "neutral";
+  const statusText =
+    streamStatus === "live"
+      ? "实时流"
+      : streamStatus === "reconnecting"
+        ? "重连中…"
+        : streamStatus === "connecting"
+          ? "连接中"
+          : "离线";
 
   return (
     <section className="card">
@@ -67,9 +56,12 @@ export function TrafficCard() {
         <Glyph icon={ArrowDownUp} progress={peak > 0 ? 78 : 34} />
         <div className="card-head-main">
           <h2 className="card-title">实时流量</h2>
-          <p className="card-desc">mihomo /traffic · 每秒采样 · 60 点滑窗</p>
+          <p className="card-desc">WebSocket 实时推送 · 60 点滑窗 · 零轮询开销</p>
         </div>
         <div className="card-head-aside">
+          <Chip tone={statusChipTone} dot>
+            {statusText}
+          </Chip>
           <Chip>峰值 {rate(peak)}</Chip>
         </div>
       </div>
@@ -81,14 +73,14 @@ export function TrafficCard() {
               <i />
               下载
             </span>
-            <span className="metric-value">{rate(cur.down)}</span>
+            <span className="metric-value">{rate(traffic.down)}</span>
           </div>
           <div className="metric">
             <span className="metric-label" style={{ "--metric-color": "var(--series-up)" } as CSSProperties}>
               <i />
               上传
             </span>
-            <span className="metric-value">{rate(cur.up)}</span>
+            <span className="metric-value">{rate(traffic.up)}</span>
           </div>
         </div>
 
@@ -98,6 +90,10 @@ export function TrafficCard() {
           </span>
           <span>
             已发 <b>{size(total.up)}</b>
+          </span>
+          <span style={{ marginLeft: "auto" }}>
+            活跃连接 <b>{connCount}</b>
+            {memoryBytes > 0 ? ` · 内存 ${size(memoryBytes)}` : ""}
           </span>
         </div>
 

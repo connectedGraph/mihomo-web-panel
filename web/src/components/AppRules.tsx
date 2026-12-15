@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
+  Activity,
   Check,
+  Layers,
   ListFilter,
   Minus,
   Plus,
@@ -9,6 +11,7 @@ import {
   Terminal,
   Trash2,
   Undo2,
+  Unlink,
   X,
 } from "lucide-react";
 import {
@@ -23,18 +26,21 @@ import {
   Tip,
   cx,
 } from "../stitch/components/ui";
-import type { AppEntry } from "../lib/api";
+import type {
+  AppEntry,
+  ConnectionsSummary,
+  ProcessBundle,
+  ProcessInfo,
+} from "../lib/api";
 
 type Verdict = "proxy" | "direct";
 
-/** 清单签名：名字 + 走向，用来判断服务端那份是否真的变化 */
 const signature = (list: AppEntry[]) =>
   list
     .map((a) => `${a.name}:${a.direct ? 1 : 0}`)
     .sort()
     .join("|");
 
-/** 比对外面已应用的清单与草稿，得出口语化差异 */
 export function diffApps(saved: AppEntry[], draft: AppEntry[]) {
   const before = new Map(saved.map((a) => [a.name, a.direct]));
   const after = new Map(draft.map((a) => [a.name, a.direct]));
@@ -46,15 +52,23 @@ export function diffApps(saved: AppEntry[], draft: AppEntry[]) {
 
 export function AppRules({
   apps,
-  running,
+  processes,
+  bundles,
+  connSummary,
   onRefreshRunning,
   onApply,
+  onInspectProcess,
+  onDisconnectProcess,
   applying,
 }: {
   apps: AppEntry[];
-  running: string[];
+  processes: ProcessInfo[];
+  bundles: ProcessBundle[];
+  connSummary: ConnectionsSummary | null;
   onRefreshRunning: () => void;
   onApply: (apps: AppEntry[], summary: string) => Promise<boolean>;
+  onInspectProcess: (procName: string) => void;
+  onDisconnectProcess: (procName: string) => Promise<void>;
   applying: boolean;
 }) {
   const [draft, setDraft] = useState<AppEntry[]>(apps);
@@ -65,8 +79,6 @@ export function AppRules({
   const [pick, setPick] = useState("");
   const [confirm, setConfirm] = useState(false);
 
-  /* 服务端清单真的变化（应用成功或别处改过）才同步草稿，
-     否则 15 秒轮询会冲掉用户尚未保存的改动。 */
   const lastSig = useRef<string | null>(null);
   useEffect(() => {
     const sig = signature(apps);
@@ -78,7 +90,6 @@ export function AppRules({
   const saved = apps;
   const changed = useMemo(() => diffApps(saved, draft), [saved, draft]);
 
-  /* 应用成功后让基线跟随，避免「待应用」标记滞留 */
   useEffect(() => {
     if (!changed.total) lastSig.current = signature(saved);
   }, [changed.total, saved]);
@@ -88,15 +99,27 @@ export function AppRules({
     return { proxy, direct: draft.length - proxy };
   }, [draft]);
 
+  const procMetaMap = useMemo(() => {
+    const map = new Map<string, ProcessInfo>();
+    for (const p of processes) {
+      map.set(p.name, p);
+    }
+    return map;
+  }, [processes]);
+
   const visible = useMemo(() => {
     const needle = q.trim().toLowerCase();
     return draft.filter((a) => {
       if (filter === "proxy" && a.direct) return false;
       if (filter === "direct" && !a.direct) return false;
-      if (needle && !a.name.toLowerCase().includes(needle)) return false;
+      if (needle) {
+        const meta = procMetaMap.get(a.name);
+        const hay = `${a.name} ${meta?.display_name ?? ""} ${meta?.exe ?? ""}`.toLowerCase();
+        if (!hay.includes(needle)) return false;
+      }
       return true;
     });
-  }, [draft, q, filter]);
+  }, [draft, q, filter, procMetaMap]);
 
   const patch = (name: string, direct: boolean) =>
     setDraft((d) => d.map((a) => (a.name === name ? { ...a, direct } : a)));
@@ -109,9 +132,23 @@ export function AppRules({
     setDraft((d) => (d.some((a) => a.name === n) ? d : [...d, { name: n, direct }]));
   };
 
+  const applyBundle = (bundle: ProcessBundle) => {
+    setDraft((prev) => {
+      const next = [...prev];
+      const existing = new Set(next.map((a) => a.name));
+      for (const appName of bundle.apps) {
+        if (!existing.has(appName)) {
+          next.push({ name: appName, direct: bundle.direct });
+          existing.add(appName);
+        }
+      }
+      return next;
+    });
+  };
+
   const runningLeft = useMemo(
-    () => running.filter((n) => !draft.some((a) => a.name === n)),
-    [running, draft],
+    () => processes.filter((p) => !draft.some((a) => a.name === p.name)),
+    [processes, draft],
   );
 
   const diffText = useMemo(() => {
@@ -143,7 +180,7 @@ export function AppRules({
         <Glyph icon={ListFilter} progress={Math.min(100, 24 + counts.proxy * 3)} />
         <div className="card-head-main">
           <h2 className="card-title">进程分流规则</h2>
-          <p className="card-desc">写入进程清单文件，再热重载内核（不重启服务）</p>
+          <p className="card-desc">实时关联活跃连接与 exe 路径，改动后热重载生效</p>
         </div>
         <div className="card-head-aside">
           <Chip tone="good" dot>
@@ -161,7 +198,7 @@ export function AppRules({
             icon={Search}
             value={q}
             onChange={(e) => setQ(e.target.value)}
-            placeholder="搜索进程名"
+            placeholder="搜索进程名或可执行路径"
             aria-label="搜索进程"
           />
         </div>
@@ -181,6 +218,21 @@ export function AppRules({
         </span>
       </div>
 
+      {bundles.length ? (
+        <div className="v2-bundle-row" style={{ padding: "0 18px 10px" }}>
+          <span className="inline-note" style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
+            <Layers size={12} /> 快捷模板:
+          </span>
+          {bundles.map((b) => (
+            <Tip key={b.id} label={`${b.description}: ${b.apps.join(", ")}`}>
+              <Button size="xs" variant="ghost" onClick={() => applyBundle(b)}>
+                + {b.title}
+              </Button>
+            </Tip>
+          ))}
+        </div>
+      ) : null}
+
       <div className="rule-scroll">
         {!visible.length ? (
           <Empty
@@ -189,18 +241,74 @@ export function AppRules({
             desc={
               draft.length
                 ? "换个关键词或筛选条件。"
-                : "从下方「运行中的程序」里挑一个加入，或直接输入进程名。"
+                : "从下方「运行中的程序」里挑一个加入，或使用上方快捷模板。"
             }
           />
         ) : (
           visible.map((a) => {
             const dirty = !saved.some((s) => s.name === a.name && s.direct === a.direct);
+            const meta = procMetaMap.get(a.name);
+            const liveCount = connSummary?.by_process?.[a.name]?.count ?? meta?.active_conns ?? 0;
+            const truncated = meta?.truncated || a.name.length === 15;
+            const tipText = [
+              meta?.display_name && meta.display_name !== a.name ? `程序: ${meta.display_name}` : "",
+              meta?.exe ? `路径: ${meta.exe}` : "",
+              meta?.cmdline ? `参数: ${meta.cmdline}` : "",
+              truncated ? "Linux comm 15 字符截断，写入规则必须保持原名" : "",
+            ]
+              .filter(Boolean)
+              .join("\n");
+
             return (
               <div key={a.name} className={cx("rule-row", dirty && "is-dirty")}>
                 <span className="rule-dot" data-direct={String(a.direct)} />
-                <span className="rule-name" title={a.name}>
+                <span className="rule-name" title={tipText || a.name}>
                   {a.name}
+                  {meta?.display_name && meta.display_name !== a.name ? (
+                    <span className="muted" style={{ fontSize: 11, marginLeft: 6 }}>
+                      ({meta.display_name})
+                    </span>
+                  ) : null}
                 </span>
+                {truncated ? (
+                  <Tip label="Linux 内核 comm 最长 15 字节；规则写入此精确名称方可命中">
+                    <span className="v2-mini-badge v2-mini-badge--warn">15B截断</span>
+                  </Tip>
+                ) : null}
+                {liveCount > 0 ? (
+                  <>
+                    <button
+                      type="button"
+                      className="v2-mini-badge v2-mini-badge--active"
+                      onClick={() => onInspectProcess(a.name)}
+                      title={`查看 ${a.name} 的 ${liveCount} 条实时连接`}
+                    >
+                      <Activity size={10} />
+                      {liveCount} 连接
+                    </button>
+                    <Tip label={`一键断开 ${a.name} 的全部活跃连接`}>
+                      <Button
+                        size="xs"
+                        variant="ghost"
+                        aria-label={`断开 ${a.name} 连接`}
+                        onClick={() => void onDisconnectProcess(a.name)}
+                      >
+                        <Unlink size={11} />
+                      </Button>
+                    </Tip>
+                  </>
+                ) : (
+                  <Tip label={`查看 ${a.name} 诊断信息与内核日志`}>
+                    <Button
+                      size="xs"
+                      variant="ghost"
+                      aria-label={`诊断 ${a.name}`}
+                      onClick={() => onInspectProcess(a.name)}
+                    >
+                      <Activity size={11} />
+                    </Button>
+                  </Tip>
+                )}
                 {dirty ? <span className="dirty-tag">待应用</span> : null}
                 <Segmented<"proxy" | "direct">
                   label={`${a.name} 的走向`}
@@ -268,12 +376,21 @@ export function AppRules({
             aria-label="从运行中的程序选择"
             style={{ flex: 1, minWidth: 200 }}
           >
-            <option value="">从运行中的程序选择…（{runningLeft.length}）</option>
-            {runningLeft.map((n) => (
-              <option key={n} value={n}>
-                {n}
-              </option>
-            ))}
+            <option value="">从运行中的程序选择…（{runningLeft.length}，有连接优先）</option>
+            {runningLeft.map((p) => {
+              const live = connSummary?.by_process?.[p.name]?.count ?? p.active_conns ?? 0;
+              const desc = p.display_name && p.display_name !== p.name ? ` · ${p.display_name}` : "";
+              const badge = live > 0 ? ` [${live} 活跃连接]` : "";
+              const trunc = p.truncated ? " [15B]" : "";
+              return (
+                <option key={p.name} value={p.name}>
+                  {p.name}
+                  {desc}
+                  {badge}
+                  {trunc}
+                </option>
+              );
+            })}
           </Select>
           <Button
             size="sm"

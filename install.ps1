@@ -1,220 +1,117 @@
-# 安装 mihomo-web-panel（Windows 10/11）。
+# mihomo-web-panel 一键安装（Windows 10/11，PowerShell 5.1+）。
 #
-#   .\install.ps1                  构建前端 + 初始化配置 + 注册计划任务
-#   .\install.ps1 -WithWebUI       额外下载官方 WebUI（MetaCubeXD）静态包
-#   .\install.ps1 -SkipFrontend    前端已有 web\dist，跳过 npm 构建
-#   .\install.ps1 -NoService       只放文件，不注册计划任务
+#   powershell -ExecutionPolicy Bypass -File .\install.ps1
 #
-# 需要：Python 3.8+（务必勾选 Add to PATH）；构建前端需要 Node.js 18+。
-# 计划任务用 pythonw 隐藏窗口，登录后自动启动面板与守护。
-# 说明：Windows 下 mihomo 的 TUN 需要**管理员**权限运行内核本体，
-#       面板只通过 external-controller 操作它，本身不需要管理员。
-
+#   -Version <v>      指定版本标签（如 v2.0.0），默认 latest
+#   -Mirror <prefix>  GitHub 下载加速前缀（如 https://gh-proxy.com/）
+#   -Prefix <dir>     安装目录，默认 %LOCALAPPDATA%\mihomo-web-panel
+#   -Config <path>    传给 init 的 panel.yaml 路径
+#   -FromSource       从当前源码仓库本地构建（需要 Go 1.22+ 与 Node.js 18+）
+#   -NoInit           跳过环境探测与 panel.yaml 生成
+#   -NoService        只安装二进制，不注册计划任务
 param(
-    [switch]$WithWebUI,
-    [switch]$SkipFrontend,
+    [string]$Version = "latest",
+    [string]$Mirror = $env:MIHOMO_WEB_PANEL_MIRROR,
+    [string]$Prefix = (Join-Path $env:LOCALAPPDATA "mihomo-web-panel"),
+    [string]$Config = "",
+    [switch]$FromSource,
+    [switch]$NoInit,
     [switch]$NoService
 )
 
 $ErrorActionPreference = "Stop"
-$Src = Split-Path -Parent $MyInvocation.MyCommand.Path
-$ConfigDir = Join-Path $env:APPDATA "mihomo"
-$TaskPrefix = "mihomo-web-panel"
+$Repo = "connectedGraph/mihomo-web-panel"
+$BinDir = Join-Path $Prefix "bin"
+$Bin = Join-Path $BinDir "mihomo-panel.exe"
 
 function Say([string]$msg) { Write-Host "==> $msg" -ForegroundColor Cyan }
 function Warn([string]$msg) { Write-Host "!! $msg" -ForegroundColor Yellow }
+function Fail([string]$msg) { Write-Host "错误：$msg" -ForegroundColor Red; exit 1 }
 
-# ---------------------------------------------------------------- 依赖检查
-Say "检查依赖"
-
-function Find-Python {
-    foreach ($cmd in @("python", "py")) {
-        $p = Get-Command $cmd -ErrorAction SilentlyContinue
-        if ($p) {
-            $pyArgs = if ($cmd -eq "py") { @("-3", "-c", "import sys;print(sys.executable)") }
-                      else { @("-c", "import sys;print(sys.executable)") }
-            try {
-                $exe = & $p.Source @pyArgs 2>$null
-                if ($exe -and (Test-Path $exe)) { return $exe }
-            } catch { }
-        }
-    }
-    return $null
+$arch = [System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture
+if ($arch -ne [System.Runtime.InteropServices.Architecture]::X64) {
+    Fail "当前仅发布 windows/amd64 产物（检测到 $arch）"
 }
 
-$PythonExe = Find-Python
-if (-not $PythonExe) {
-    throw "未找到 Python。请安装 Python 3.8+ 并勾选 Add python.exe to PATH：https://www.python.org/downloads/windows/"
-}
-$Pythonw = Join-Path (Split-Path -Parent $PythonExe) "pythonw.exe"
-if (-not (Test-Path $Pythonw)) { $Pythonw = $PythonExe }
-Write-Host "    python: $PythonExe"
+New-Item -ItemType Directory -Force -Path $BinDir | Out-Null
 
-$NodeOk = $false
-if (Get-Command node -ErrorAction SilentlyContinue) {
-    Write-Host "    node $(node -v) / npm $(npm -v)"
-    $NodeOk = $true
-}
-if (-not (Test-Path (Join-Path $Src "web\dist\index.html")) -and -not $SkipFrontend) {
-    if (-not $NodeOk) {
-        throw "缺少 Node.js 18+，无法构建前端。安装后重跑，或使用 -SkipFrontend（需已有 web\dist）。"
-    }
-}
-
-if (-not (Get-Command mihomo.exe -ErrorAction SilentlyContinue)) {
-    if (-not (Get-Command mihomo -ErrorAction SilentlyContinue)) {
-        Warn "PATH 里没有 mihomo 内核。面板可运行，但没有内核就没有节点与流量。"
-        Warn "下载：https://github.com/MetaCubeX/mihomo/releases（选 windows-amd64，改名为 mihomo.exe 放进 PATH）"
-    }
-}
-
-# ---------------------------------------------------------------- 配置
-Say "初始化配置（已存在则保留）"
-New-Item -ItemType Directory -Force -Path $ConfigDir | Out-Null
-$cfgFile = Join-Path $Src "etc\config.py"
-if (-not (Test-Path $cfgFile)) {
-    Copy-Item (Join-Path $Src "etc\config.example.py") $cfgFile
-    Write-Host "    已生成 etc\config.py（订阅地址、端口、规则预设都在这里改）"
-} else {
-    Write-Host "    etc\config.py 已存在，保留"
-}
-$guardDst = Join-Path $ConfigDir "guard.conf"
-if (-not (Test-Path $guardDst)) {
-    Copy-Item (Join-Path $Src "etc\guard.conf.example") $guardDst
-    Write-Host "    已写入 $guardDst"
-}
-$appsDst = Join-Path $ConfigDir "app-proxy.list"
-if (-not (Test-Path $appsDst)) {
-    # 初始清单取平台默认进程名（Windows 用 exe 名）
-    $seed = @'
-import sys
-sys.path.insert(0, sys.argv[1])
-import panelconfig
-print("# 由 mihomo 面板维护：每行一个进程名；前缀 ! 表示强制直连")
-for name in panelconfig.cfg()["DEFAULT_APPS"]:
-    print(name)
-'@
-    $seedFile = Join-Path $env:TEMP "mwp-seed.py"
-    Set-Content -Path $seedFile -Value $seed -Encoding UTF8
-    & $PythonExe $seedFile (Join-Path $Src "lib") | Set-Content -Path $appsDst -Encoding UTF8
-    Remove-Item -Force $seedFile
-    Write-Host "    已写入 $appsDst"
-}
-$pref = Join-Path $ConfigDir "preferred-nodes.txt"
-if (-not (Test-Path $pref)) { New-Item -ItemType File -Path $pref | Out-Null }
-Write-Host "    mihomo 工作目录：$ConfigDir"
-
-# ---------------------------------------------------------------- 前端
-if (-not $SkipFrontend) {
-    Say "构建分流面板前端（web\：React + TypeScript）"
+if ($FromSource) {
+    Say "本地源码构建（前端 + Go 单二进制）"
+    $Src = Split-Path -Parent $MyInvocation.MyCommand.Path
+    if (-not (Test-Path (Join-Path $Src "go.mod"))) { Fail "-FromSource 需要在仓库根目录执行" }
+    if (-not (Get-Command go -ErrorAction SilentlyContinue)) { Fail "缺少 Go 1.22+" }
+    if (-not (Get-Command npm -ErrorAction SilentlyContinue)) { Fail "缺少 Node.js 18+" }
     Push-Location (Join-Path $Src "web")
     try {
-        npm install --no-audit --no-fund
-        if ($LASTEXITCODE -ne 0) { throw "npm install 失败" }
+        npm ci --no-audit --no-fund
+        if ($LASTEXITCODE -ne 0) { throw "npm ci 失败" }
         npm run build
         if ($LASTEXITCODE -ne 0) { throw "npm run build 失败" }
-    } finally {
-        Pop-Location
-    }
-} else {
-    if (-not (Test-Path (Join-Path $Src "web\dist\index.html"))) {
-        Warn "web\dist 不存在，面板首页只会显示「还没构建」"
-    }
-}
-
-# ---------------------------------------------------------------- 官方 WebUI
-Say "官方 WebUI（MetaCubeXD）"
-$webuiDist = Join-Path $Src "webui\dist\index.html"
-if ($WithWebUI -or -not (Test-Path $webuiDist)) {
-    if ($WithWebUI) {
-        try {
-            $tgz = Join-Path $env:TEMP "metacubexd.tgz"
-            $url = "https://github.com/MetaCubeX/metacubexd/releases/latest/download/compressed-dist.tgz"
-            Invoke-WebRequest -Uri $url -OutFile $tgz -UseBasicParsing
-            $dest = Join-Path $Src "webui\dist"
-            Remove-Item -Recurse -Force $dest -ErrorAction SilentlyContinue
-            New-Item -ItemType Directory -Force -Path $dest | Out-Null
-            tar -xzf $tgz -C $dest
-            if ($LASTEXITCODE -ne 0) { throw "解压失败（需要 Windows 10 1803+ 自带的 tar）" }
-            Remove-Item -Force $tgz
-            Write-Host "    已下载 MetaCubeXD"
-        } catch {
-            Warn "MetaCubeXD 下载失败：$($_.Exception.Message)"
-        }
-    }
-}
-if (Test-Path $webuiDist) {
-    Copy-Item (Join-Path $Src "webui\config.js") (Join-Path $Src "webui\dist\config.js") -Force
-    # 内核的 external-ui: ui 是相对 -d 工作目录的路径，这里用目录联接指向静态包
-    $uiLink = Join-Path $ConfigDir "ui"
-    Remove-Item -Force -Recurse $uiLink -ErrorAction SilentlyContinue
+    } finally { Pop-Location }
+    Push-Location $Src
     try {
-        New-Item -ItemType Junction -Path $uiLink -Target (Join-Path $Src "webui\dist") | Out-Null
-        Write-Host "    已联接 $uiLink -> $Src\webui\dist"
-    } catch {
-        Copy-Item -Recurse -Force (Join-Path $Src "webui\dist") $uiLink
-        Write-Host "    已复制静态包到 $uiLink"
-    }
+        $env:CGO_ENABLED = "0"
+        go build -trimpath -ldflags "-s -w" -o $Bin ./cmd/mihomo-panel
+        if ($LASTEXITCODE -ne 0) { throw "go build 失败" }
+    } finally { Pop-Location }
 } else {
-    Warn "缺少 webui\dist，官方 WebUI 入口不可用（可重跑 .\install.ps1 -WithWebUI）"
-}
-
-# ---------------------------------------------------------------- 桌面快捷方式
-Say "创建桌面快捷方式（浏览器书签见 README）"
-$desktop = [Environment]::GetFolderPath("Desktop")
-$links = @{
-    "mihomo 控制台.url" = "http://127.0.0.1:9091/"
-    "mihomo 官方WebUI.url" = "http://127.0.0.1:9090/ui/"
-    "mihomo 兜底WebUI.url" = "http://127.0.0.1:9092/"
-}
-foreach ($name in $links.Keys) {
-    $path = Join-Path $desktop $name
-    "[InternetShortcut]`r`nURL=$($links[$name])`r`n" | Set-Content -Path $path -Encoding ASCII
-}
-Write-Host "    已写入 3 个 .url 到桌面（可直接拖进浏览器书签栏）"
-
-# ---------------------------------------------------------------- 计划任务
-if (-not $NoService) {
-    Say "注册计划任务（登录自启 / 每日更新）"
-    $tasks = @(
-        @{ Name = "$TaskPrefix-panel"; Cmd = "`"$Pythonw`" `"$Src\bin\mihomo-panel`""; Sched = "ONLOGON" },
-        @{ Name = "$TaskPrefix-guard"; Cmd = "`"$Pythonw`" `"$Src\bin\mihomo-guard`""; Sched = "ONLOGON" },
-        @{ Name = "$TaskPrefix-webui"; Cmd = "`"$Pythonw`" `"$Src\bin\mihomo-webui`""; Sched = "ONLOGON" },
-        @{ Name = "$TaskPrefix-update"; Cmd = "`"$PythonExe`" `"$Src\bin\mihomo-update`""; Sched = "DAILY" }
-    )
-    foreach ($t in $tasks) {
-        if ($t.Name -eq "$TaskPrefix-webui" -and -not (Test-Path $webuiDist)) { continue }
-        $extra = if ($t.Sched -eq "DAILY") { @("/ST", "05:30") } else { @() }
-        & schtasks /Create /F /TN $t.Name /TR $t.Cmd /SC $t.Sched @extra | Out-Null
-        if ($LASTEXITCODE -ne 0) { Warn "计划任务 $($t.Name) 注册失败" }
+    $asset = "mihomo-panel_windows_amd64.zip"
+    if ($Version -eq "latest") {
+        $url = "https://github.com/$Repo/releases/latest/download/$asset"
+    } else {
+        $url = "https://github.com/$Repo/releases/download/$Version/$asset"
     }
-    & schtasks /Run /TN "$TaskPrefix-panel" | Out-Null
-    & schtasks /Run /TN "$TaskPrefix-guard" | Out-Null
-    if (Test-Path $webuiDist) { & schtasks /Run /TN "$TaskPrefix-webui" | Out-Null }
-    Start-Sleep -Seconds 2
+    if ($Mirror) { $url = "$($Mirror.TrimEnd('/'))/$url" }
+    Say "下载 $asset（$Version）"
+    Write-Host "    $url"
+    $tmp = Join-Path $env:TEMP ("mwp-" + [guid]::NewGuid().ToString("N"))
+    New-Item -ItemType Directory -Force -Path $tmp | Out-Null
+    try {
+        $zip = Join-Path $tmp $asset
+        try {
+            Invoke-WebRequest -Uri $url -OutFile $zip -UseBasicParsing
+        } catch {
+            Fail "下载失败：$($_.Exception.Message)。可加 -Mirror https://gh-proxy.com/ 或指定 -Version。"
+        }
+        Expand-Archive -Path $zip -DestinationPath $tmp -Force
+        $found = Get-ChildItem -Path $tmp -Recurse -Filter "mihomo-panel.exe" | Select-Object -First 1
+        if (-not $found) { Fail "压缩包中没有找到 mihomo-panel.exe" }
+        Copy-Item $found.FullName $Bin -Force
+    } finally {
+        Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue
+    }
 }
 
-Say "把本地定制注入当前配置"
-try {
-    & $PythonExe (Join-Path $Src "bin\mihomo-apply-apps")
-} catch {
-    Warn "注入失败（内核未运行时可忽略，启动内核后再执行一次）"
+& $Bin version
+
+# 把安装目录加入用户 PATH（幂等）
+$userPath = [Environment]::GetEnvironmentVariable("Path", "User")
+if (-not $userPath) { $userPath = "" }
+if (($userPath -split ";") -notcontains $BinDir) {
+    $newPath = (($userPath.TrimEnd(";")) + ";" + $BinDir).TrimStart(";")
+    [Environment]::SetEnvironmentVariable("Path", $newPath, "User")
+    $env:Path = $env:Path + ";" + $BinDir
+    Say "已将 $BinDir 加入用户 PATH（新终端生效）"
 }
 
-Write-Host @"
+if (-not $NoInit) {
+    Say "探测现有 mihomo 环境并生成 panel.yaml"
+    $initArgs = @("init", "--yes")
+    if ($Config) { $initArgs += @("--config", $Config) }
+    & $Bin @initArgs
+    if ($LASTEXITCODE -ne 0) { Warn "init 返回非零状态" }
+}
 
-安装完成，浏览器打开（建议三个都收藏）：
+if (-not $NoService) {
+    Say "注册登录自启计划任务"
+    $svcArgs = @("service", "install")
+    if ($Config) { $svcArgs += @("--config", $Config) }
+    & $Bin @svcArgs
+    if ($LASTEXITCODE -ne 0) { Warn "service install 返回非零状态" }
+    & $Bin service status
+}
 
-  分流面板        http://127.0.0.1:9091/
-  官方 WebUI      http://127.0.0.1:9090/ui/
-  兜底 UI         http://127.0.0.1:9092/
-
-计划任务：schtasks /Query /TN mihomo-web-panel-panel
-下一步：
-  1. 编辑 $cfgFile 填 SUB_URL（订阅地址）
-  2. 以管理员身份运行 mihomo 内核（TUN 需要管理员），例如：
-       mihomo.exe -d "$ConfigDir"
-     想开机自启可以用 NSSM 装成服务：
-       nssm install mihomo "C:\path\to\mihomo.exe" -d "$ConfigDir"
-  3. 打开面板勾选要分流/直连的进程，点「应用并热重载」
-"@
+Write-Host ""
+Write-Host "安装完成。浏览器打开 http://127.0.0.1:9091/"
+Write-Host "内核 mihomo.exe 仍需以管理员身份运行（TUN 需要管理员权限）。"
+Write-Host "常用命令：mihomo-panel service status | mihomo-panel init --dry-run | mihomo-panel apply --dry-run"

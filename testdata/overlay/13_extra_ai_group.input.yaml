@@ -1,0 +1,24 @@
+mixed-port: 7890
+mode: rule
+proxies:
+  - name: JP-A
+    type: ss
+    server: 1.1.1.1
+    port: 443
+    cipher: aes-128-gcm
+    password: pwd
+  - name: US-AI
+    type: ss
+    server: 2.2.2.2
+    port: 443
+    cipher: aes-128-gcm
+    password: pwd
+proxy-groups:
+  - name: SELECT
+    type: select
+    proxies:
+      - JP-A
+      - US-AI
+rules:
+  - DOMAIN-SUFFIX,cn,DIRECT
+  - MATCH,SELECT

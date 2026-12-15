@@ -1,0 +1,22 @@
+mixed-port: 7890
+mode: rule
+tun:
+  enable: true
+  stack: system
+  auto-route: true
+  auto-redirect: true
+  auto-detect-interface: true
+proxies:
+  - name: Edge-1
+    type: ss
+    server: 3.3.3.3
+    port: 443
+    cipher: aes-128-gcm
+    password: pwd
+proxy-groups:
+  - name: SELECT
+    type: select
+    proxies:
+      - Edge-1
+rules:
+  - MATCH,SELECT

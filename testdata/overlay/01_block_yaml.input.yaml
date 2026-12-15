@@ -1,0 +1,26 @@
+port: 7890
+mode: rule
+log-level: info
+proxies:
+  - name: HK-01
+    type: ss
+    server: 1.1.1.1
+    port: 443
+    cipher: aes-128-gcm
+    password: secret
+  - name: US-01
+    type: trojan
+    server: 2.2.2.2
+    port: 443
+    password: secret
+proxy-groups:
+  - name: SELECT
+    type: select
+    proxies:
+      - HK-01
+      - US-01
+      - DIRECT
+rules:
+  - DOMAIN-SUFFIX,cn,DIRECT
+  - GEOIP,CN,DIRECT
+  - MATCH,SELECT

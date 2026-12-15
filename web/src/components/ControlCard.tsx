@@ -18,6 +18,10 @@ const GUARD_NOTE: Record<string, string> = {
   failover: "已自动切节点",
   repair: "节点健康，已修回模式",
   restored: "已恢复",
+  manual_override: "已检测到手动直连，暂停干预",
+  external_direct_mode: "已检测到手动直连，暂停干预",
+  paused: "已手动暂停",
+  resumed: "已恢复守护",
 };
 
 export function ControlCard({
@@ -35,8 +39,10 @@ export function ControlCard({
   const tun = ctrl?.tun ?? false;
   const svcOk = ctrl?.service?.active === "active";
   const guard = ctrl?.guard ?? {};
-  const guardOk = guard.active === "active";
+  const guardOk = guard.active === "active" || guard.state === "normal" || guard.state === "degraded";
   const degraded = guard.state === "degraded";
+  const guardPaused = guard.state === "paused" || guard.paused;
+  const guardOverride = guard.state === "manual_override" || guard.manual_override;
 
   return (
     <section className="card">
@@ -130,8 +136,27 @@ export function ControlCard({
 
           <span className="control-end">
             <span className="control-label">自愈守护</span>
-            <Chip tone={!guardOk ? "critical" : degraded ? "warning" : "good"} dot>
-              {guardOk ? (degraded ? "降级 · 直连" : "正常") : "未运行"}
+            <Chip
+              tone={
+                !guardOk && !guardPaused && !guardOverride
+                  ? "critical"
+                  : degraded || guardOverride
+                    ? "warning"
+                    : guardPaused
+                      ? "neutral"
+                      : "good"
+              }
+              dot
+            >
+              {guardOverride
+                ? "手动覆盖暂停"
+                : guardPaused
+                  ? "已暂停"
+                  : !guardOk
+                    ? "未运行"
+                    : degraded
+                      ? "降级 · 直连"
+                      : "正常"}
             </Chip>
             {guard.ts ? (
               <span

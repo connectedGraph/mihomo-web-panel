@@ -1,0 +1,17 @@
+mixed-port: 7890
+mode: rule
+proxies:
+  - name: SG-1
+    type: ss
+    server: 11.11.11.11
+    port: 443
+    cipher: aes-128-gcm
+    password: pwd
+proxy-groups:
+  - name: ProxyMain
+    type: select
+    proxies:
+      - SG-1
+rules:
+  - DOMAIN-SUFFIX,cn,DIRECT
+  - IP-CIDR,114.114.114.114/32,DIRECT,no-resolve

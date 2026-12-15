@@ -1,0 +1,115 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  frontend:
+    name: Frontend build & typecheck
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Install dependencies
+        working-directory: web
+        run: npm ci --no-audit --no-fund
+      - name: Typecheck and build (tsc --noEmit && vite build)
+        working-directory: web
+        run: npm run build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: web-dist
+          path: web/dist/
+          retention-days: 1
+
+  backend:
+    name: Go lint, vet & tests
+    runs-on: ubuntu-latest
+    needs: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.22.x"
+          cache: true
+      - uses: actions/download-artifact@v4
+        with:
+          name: web-dist
+          path: web/dist
+      - name: gofmt check
+        run: |
+          files=$(gofmt -l .)
+          if [ -n "$files" ]; then
+            echo "The following files are not gofmt-formatted:"
+            echo "$files"
+            exit 1
+          fi
+      - name: go vet
+        run: go vet ./...
+      - name: golangci-lint
+        uses: golangci/golangci-lint-action@v6
+        with:
+          version: v1.61.0
+      - name: Tests with race detector and coverage
+        run: go test -race -coverprofile=coverage.out ./...
+      - uses: actions/upload-artifact@v4
+        with:
+          name: coverage
+          path: coverage.out
+          retention-days: 7
+      - name: Cross-compile smoke
+        run: |
+          for target in linux/amd64 linux/arm64 windows/amd64 darwin/amd64 darwin/arm64; do
+            GOOS=${target%/*} GOARCH=${target#*/} CGO_ENABLED=0 \
+              go build -trimpath -o /tmp/mihomo-panel-$target ./cmd/mihomo-panel
+          done
+
+  binary-smoke:
+    name: Single binary health check
+    runs-on: ubuntu-latest
+    needs: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.22.x"
+          cache: true
+      - uses: actions/download-artifact@v4
+        with:
+          name: web-dist
+          path: web/dist
+      - name: Build binary with embedded frontend
+        run: CGO_ENABLED=0 go build -trimpath -o /tmp/mihomo-panel ./cmd/mihomo-panel
+      - name: Start and probe
+        run: |
+          mkdir -p /tmp/mwp
+          cat > /tmp/mwp/panel.yaml <<'YAML'
+          server:
+            listen: 127.0.0.1:19091
+          mihomo:
+            dir: /tmp/mwp
+            controller: http://127.0.0.1:19090
+            service_control: none
+          guard:
+            enabled: false
+          YAML
+          /tmp/mihomo-panel serve --config /tmp/mwp/panel.yaml &
+          PID=$!
+          trap 'kill $PID 2>/dev/null || true' EXIT
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:19091/healthz >/dev/null; then break; fi
+            sleep 0.2
+          done
+          curl -fsS http://127.0.0.1:19091/healthz | grep -q '"status":"ok"'
+          curl -fsS http://127.0.0.1:19091/ | grep -qi '<div id="root"'
+          curl -fsS http://127.0.0.1:19091/api/meta | grep -q '"platform":"linux"'
+          kill $PID

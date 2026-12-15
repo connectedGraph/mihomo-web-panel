@@ -1,0 +1,34 @@
+mixed-port: 7890
+mode: rule
+proxies:
+  - name: HK-Keep
+    type: ss
+    server: 1.1.1.1
+    port: 443
+    cipher: aes-128-gcm
+    password: pwd
+  - name: HK-Keep
+    type: ss
+    server: 1.1.1.1
+    port: 443
+    cipher: aes-128-gcm
+    password: dup
+  - name: Legacy-Dead-Node
+    type: ss
+    server: 2.2.2.2
+    port: 443
+    cipher: aes-128-gcm
+    password: pwd
+proxy-groups:
+  - name: SELECT
+    type: select
+    proxies:
+      - HK-Keep
+      - Legacy-Dead-Node
+  - name: Auto
+    type: url-test
+    proxies:
+      - HK-Keep
+      - Legacy-Dead-Node
+rules:
+  - MATCH,SELECT

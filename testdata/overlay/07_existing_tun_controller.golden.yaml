@@ -1,0 +1,57 @@
+mixed-port: 7890
+external-controller: 127.0.0.1:9090
+external-ui: custom-ui
+bind-address: "*"
+tun:
+  enable: true
+  stack: mixed
+  mtu: 9000
+  auto-route: true
+  auto-redirect: true
+  auto-detect-interface: true
+  dns-hijack:
+    - any:53
+proxies:
+  - name: N1
+    type: ss
+    server: 1.1.1.1
+    port: 443
+    cipher: aes-128-gcm
+    password: pwd
+proxy-groups:
+  - name: SELECT
+    type: select
+    proxies:
+      - N1
+rules:
+  # >>> mihomo-managed (local-direct) >>>
+  - DOMAIN,localhost,DIRECT
+  - DOMAIN-SUFFIX,local,DIRECT
+  - IP-CIDR,127.0.0.0/8,DIRECT,no-resolve
+  - IP-CIDR,::1/128,DIRECT,no-resolve
+  - IP-CIDR,10.0.0.0/8,DIRECT,no-resolve
+  - IP-CIDR,172.16.0.0/12,DIRECT,no-resolve
+  - IP-CIDR,192.168.0.0/16,DIRECT,no-resolve
+  - IP-CIDR,169.254.0.0/16,DIRECT,no-resolve
+  # <<< mihomo-managed (local-direct) <<<
+
+  # >>> mihomo-managed (priority-domains-proxy) >>>
+  - DOMAIN-SUFFIX,google.com,SELECT
+  - DOMAIN-SUFFIX,google.cn,SELECT
+  - DOMAIN-SUFFIX,g.cn,SELECT
+  - DOMAIN-SUFFIX,gstatic.com,SELECT
+  - DOMAIN-SUFFIX,gstatic.cn,SELECT
+  - DOMAIN-SUFFIX,ggpht.com,SELECT
+  - DOMAIN-SUFFIX,gvt1.com,SELECT
+  - DOMAIN-SUFFIX,gvt2.com,SELECT
+  - DOMAIN-SUFFIX,android.com,SELECT
+  - DOMAIN-SUFFIX,chatgpt.com,SELECT
+  - DOMAIN-SUFFIX,openai.com,SELECT
+  - DOMAIN-SUFFIX,oaistatic.com,SELECT
+  - DOMAIN-SUFFIX,oaiusercontent.com,SELECT
+  - DOMAIN-SUFFIX,github.com,SELECT
+  - DOMAIN-SUFFIX,githubusercontent.com,SELECT
+  - DOMAIN-SUFFIX,githubassets.com,SELECT
+  # <<< mihomo-managed (priority-domains-proxy) <<<
+
+  - MATCH,SELECT

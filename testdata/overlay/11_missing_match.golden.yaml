@@ -1,0 +1,63 @@
+mixed-port: 7890
+mode: rule
+proxies:
+  - name: SG-1
+    type: ss
+    server: 11.11.11.11
+    port: 443
+    cipher: aes-128-gcm
+    password: pwd
+proxy-groups:
+  - name: ProxyMain
+    type: select
+    proxies:
+      - SG-1
+rules:
+  # >>> mihomo-managed (local-direct) >>>
+  - DOMAIN,localhost,DIRECT
+  - DOMAIN-SUFFIX,local,DIRECT
+  - IP-CIDR,127.0.0.0/8,DIRECT,no-resolve
+  - IP-CIDR,::1/128,DIRECT,no-resolve
+  - IP-CIDR,10.0.0.0/8,DIRECT,no-resolve
+  - IP-CIDR,172.16.0.0/12,DIRECT,no-resolve
+  - IP-CIDR,192.168.0.0/16,DIRECT,no-resolve
+  - IP-CIDR,169.254.0.0/16,DIRECT,no-resolve
+  # <<< mihomo-managed (local-direct) <<<
+
+  # >>> mihomo-managed (priority-domains-proxy) >>>
+  - DOMAIN-SUFFIX,google.com,ProxyMain
+  - DOMAIN-SUFFIX,google.cn,ProxyMain
+  - DOMAIN-SUFFIX,g.cn,ProxyMain
+  - DOMAIN-SUFFIX,gstatic.com,ProxyMain
+  - DOMAIN-SUFFIX,gstatic.cn,ProxyMain
+  - DOMAIN-SUFFIX,ggpht.com,ProxyMain
+  - DOMAIN-SUFFIX,gvt1.com,ProxyMain
+  - DOMAIN-SUFFIX,gvt2.com,ProxyMain
+  - DOMAIN-SUFFIX,android.com,ProxyMain
+  - DOMAIN-SUFFIX,chatgpt.com,ProxyMain
+  - DOMAIN-SUFFIX,openai.com,ProxyMain
+  - DOMAIN-SUFFIX,oaistatic.com,ProxyMain
+  - DOMAIN-SUFFIX,oaiusercontent.com,ProxyMain
+  - DOMAIN-SUFFIX,github.com,ProxyMain
+  - DOMAIN-SUFFIX,githubusercontent.com,ProxyMain
+  - DOMAIN-SUFFIX,githubassets.com,ProxyMain
+  # <<< mihomo-managed (priority-domains-proxy) <<<
+
+  - DOMAIN-SUFFIX,cn,DIRECT
+  - IP-CIDR,114.114.114.114/32,DIRECT,no-resolve
+  # >>> mihomo-managed (app-proxy) >>>
+  - PROCESS-NAME,code,ProxyMain
+  # <<< mihomo-managed (app-proxy) <<<
+
+  - MATCH,ProxyMain
+bind-address: 127.0.0.1
+external-controller: 127.0.0.1:9090
+external-ui: ui
+tun:
+  enable: true
+  stack: mixed
+  auto-route: true
+  auto-redirect: true
+  auto-detect-interface: true
+  dns-hijack:
+    - any:53

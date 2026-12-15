@@ -1,0 +1,65 @@
+mixed-port: 7890
+mode: rule
+proxy-providers:
+  airport-main:
+    type: http
+    url: https://sub.example.com/provider.yaml
+    interval: 3600
+    path: ./providers/main.yaml
+proxy-groups:
+  - name: Proxy
+    type: select
+    use:
+      - airport-main
+rules:
+  # >>> mihomo-managed (local-direct) >>>
+  - DOMAIN,localhost,DIRECT
+  - DOMAIN-SUFFIX,local,DIRECT
+  - IP-CIDR,127.0.0.0/8,DIRECT,no-resolve
+  - IP-CIDR,::1/128,DIRECT,no-resolve
+  - IP-CIDR,10.0.0.0/8,DIRECT,no-resolve
+  - IP-CIDR,172.16.0.0/12,DIRECT,no-resolve
+  - IP-CIDR,192.168.0.0/16,DIRECT,no-resolve
+  - IP-CIDR,169.254.0.0/16,DIRECT,no-resolve
+  # <<< mihomo-managed (local-direct) <<<
+
+  # >>> mihomo-managed (priority-domains-proxy) >>>
+  - DOMAIN-SUFFIX,google.com,Proxy
+  - DOMAIN-SUFFIX,google.cn,Proxy
+  - DOMAIN-SUFFIX,g.cn,Proxy
+  - DOMAIN-SUFFIX,gstatic.com,Proxy
+  - DOMAIN-SUFFIX,gstatic.cn,Proxy
+  - DOMAIN-SUFFIX,ggpht.com,Proxy
+  - DOMAIN-SUFFIX,gvt1.com,Proxy
+  - DOMAIN-SUFFIX,gvt2.com,Proxy
+  - DOMAIN-SUFFIX,android.com,Proxy
+  - DOMAIN-SUFFIX,chatgpt.com,Proxy
+  - DOMAIN-SUFFIX,openai.com,Proxy
+  - DOMAIN-SUFFIX,oaistatic.com,Proxy
+  - DOMAIN-SUFFIX,oaiusercontent.com,Proxy
+  - DOMAIN-SUFFIX,github.com,Proxy
+  - DOMAIN-SUFFIX,githubusercontent.com,Proxy
+  - DOMAIN-SUFFIX,githubassets.com,Proxy
+  # <<< mihomo-managed (priority-domains-proxy) <<<
+
+  # >>> mihomo-managed (app-direct) >>>
+  - PROCESS-NAME,qq,DIRECT
+  # <<< mihomo-managed (app-direct) <<<
+
+  - GEOSITE,cn,DIRECT
+  # >>> mihomo-managed (app-proxy) >>>
+  - PROCESS-NAME,chrome,Proxy
+  # <<< mihomo-managed (app-proxy) <<<
+
+  - MATCH,Proxy
+bind-address: 127.0.0.1
+external-controller: 127.0.0.1:9090
+external-ui: ui
+tun:
+  enable: true
+  stack: mixed
+  auto-route: true
+  auto-redirect: true
+  auto-detect-interface: true
+  dns-hijack:
+    - any:53

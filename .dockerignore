@@ -1,0 +1,14 @@
+.git
+.github
+web/node_modules
+web/dist
+webui/dist
+bin
+lib
+systemd
+desktop
+docs
+*.log
+*.tmp
+panel.yaml
+etc/config.py

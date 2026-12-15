@@ -1,0 +1,77 @@
+version: 2
+
+project_name: mihomo-panel
+
+before:
+  hooks:
+    - bash -c "cd web && npm ci --no-audit --no-fund && npm run build"
+
+builds:
+  - id: mihomo-panel
+    main: ./cmd/mihomo-panel
+    binary: mihomo-panel
+    env:
+      - CGO_ENABLED=0
+    goos:
+      - linux
+      - windows
+      - darwin
+    goarch:
+      - amd64
+      - arm64
+    ignore:
+      - goos: windows
+        goarch: arm64
+    flags:
+      - -trimpath
+    ldflags:
+      - -s -w
+      - -X main.version={{.Version}}
+      - -X main.commit={{.ShortCommit}}
+      - -X main.date={{.Date}}
+
+archives:
+  - id: release
+    ids:
+      - mihomo-panel
+    formats:
+      - tar.gz
+    format_overrides:
+      - goos: windows
+        formats:
+          - zip
+    name_template: "mihomo-panel_{{ .Os }}_{{ .Arch }}"
+    files:
+      - README.md
+      - README.en.md
+      - LICENSE
+      - extras/bookmarks.html
+      - docs/04-PHASE4-BUILD-CI-AND-RELEASE.md
+
+checksum:
+  name_template: checksums.txt
+  algorithm: sha256
+
+changelog:
+  use: github
+  sort: asc
+  groups:
+    - title: Features
+      regexp: '^feat(\(.+\))?:'
+      order: 0
+    - title: Fixes
+      regexp: '^fix(\(.+\))?:'
+      order: 1
+    - title: Other
+      order: 999
+  filters:
+    exclude:
+      - '^(docs|chore|ci|test|style)(\(.+\))?:'
+
+snapshot:
+  version_template: "{{ incpatch .Version }}-snapshot"
+
+release:
+  draft: false
+  prerelease: auto
+  name_template: "v{{.Version}}"

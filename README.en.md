@@ -1,74 +1,118 @@
 # mihomo-web-panel
 
-A per-process routing web panel, self-healing guard and subscription updater for
-[mihomo](https://github.com/MetaCubeX/mihomo) (Clash Meta core). One codebase for Linux and Windows.
+A **per-process traffic governance panel** for [mihomo](https://github.com/MetaCubeX/mihomo) (Clash Meta). One static binary, zero runtime dependencies, combining per-process routing, live connection diagnostics, lossless subscription overlays and a self-healing guard in a single web UI.
 
-English summary; the full documentation (in Chinese) is in [README.md](README.md).
-Agents / AI coding assistants: start from [AGENTS.md](AGENTS.md).
+![Panel overview](docs/images/panel-overview.png)
 
-```
-per-process panel   http://127.0.0.1:9091/
-official WebUI      http://127.0.0.1:9090/ui/     (mihomo external-ui)
-fallback WebUI      http://127.0.0.1:9092/        (standalone static server)
-```
+## Highlights
 
-## Features
+- **Per-process routing in seconds**: tick processes in the UI, the list is written to `app-proxy.list`, merged into `config.yaml` through a YAML AST overlay engine, validated with `mihomo -t`, hot-reloaded, and stale connections of managed processes are closed.
+- **Process-level diagnostics**: 1-second traffic charts, WebSocket/SSE streams, connections aggregated per process, single-process disconnect.
+- **Self-healing guard (v2)**: probes the proxy chain, fails over to the fastest healthy node, degrades to `direct` with TUN off when no node is usable, and restores automatically. Multi-group probes, cooldown, event log, Webhook/Telegram notifications.
+- **Lossless subscription overlay**: local rules, custom proxies, group bindings and Fake-IP filters survive daily subscription rewrites via structured `yaml.Node` merging.
+- **Single binary, cross-platform**: the Go backend embeds the React frontend via `embed.FS`. No Python or Node.js required at runtime. Linux (systemd), macOS (launchd), Windows (scheduled tasks) and Docker are supported.
 
-- **Per-process routing**: mihomo runs TUN and `PROCESS-NAME` rules decide which app goes through the
-  proxy and which stays direct. Tick processes in the panel, it rewrites the list, validates the config,
-  hot-reloads it and closes stale connections of the managed processes.
-- **Control card**: mode (rule/global/direct), TUN on/off, service start/stop/restart,
-  one-click **panic** (`mode=direct` + TUN off) and **resume**, node latency test and switching.
-- **Live traffic**: up/down rates with a 60 s sparkline.
-- **Self-healing guard**: probes the proxy chain, fails over to the fastest healthy node, degrades to
-  direct + TUN off when no node works, restores automatically afterwards.
-- **Daily subscription update**: fetch → inject local customisations → `mihomo -t` → replace → hot reload.
-- **Rule presets**: loopback/LAN direct, Google/ChatGPT/GitHub domains proxied before process rules,
-  ByteDance (Doubao IME), QQ mail, Tencent COS, ollama model downloads. All toggleable, plus custom blocks.
+## Comparison
 
-No subscription URL or node credentials are bundled; put them in `etc/config.py` (gitignored).
+| Capability | mihomo-web-panel | MetaCubeXD | Clash Verge Rev |
+|---|---|---|---|
+| Focus | Process-level control plane | Generic web UI | Desktop GUI client |
+| Per-process routing | Built-in `PROCESS-NAME` orchestration | Manual rule editing | Config/kernel dependent |
+| Connection diagnostics & disconnect | Built-in | Generic connection list | Generic connection list |
+| Daily subscription update + local rules preserved | Built-in overlay engine | Manual maintenance | Limited overwrite support |
+| Self-healing / degrade to direct | Built-in Guard v2 | No | No |
+| Headless hosts / routers | Single binary + systemd / Docker | Browser to kernel controller | Not suitable |
+| Runtime dependencies | None (uses local mihomo kernel) | Browser | Desktop environment |
 
-## Requirements
+## Quick start
 
-| Component | Version | Notes |
-|---|---|---|
-| mihomo core | v1.18+ | needs `external-controller`, TUN, `PROCESS-NAME`, `mihomo -t` |
-| Python | 3.8+ | stdlib only, no third-party packages |
-| Node.js / npm | 18+ (optional) | only to rebuild the frontend; `web/dist/` is committed |
-| systemd (Linux) / Task Scheduler (Windows) | — | used for autostart |
-
-TUN needs root (Linux) or Administrator (Windows) for the **core**; the panel talks to it over the
-controller API and runs as a normal user.
-
-## Install
+### Linux / macOS
 
 ```bash
-# Linux
-git clone https://github.com/<owner>/mihomo-web-panel.git && cd mihomo-web-panel
-./install.sh              # add --with-webui to download MetaCubeXD, --no-service to skip systemd
-
-# Windows (PowerShell)
-git clone https://github.com/<owner>/mihomo-web-panel.git; cd mihomo-web-panel
-powershell -ExecutionPolicy Bypass -File .\install.ps1
+curl -fsSL https://raw.githubusercontent.com/connectedGraph/mihomo-web-panel/main/install.sh | bash
+# Behind a slow GitHub link:
+curl -fsSL https://raw.githubusercontent.com/connectedGraph/mihomo-web-panel/main/install.sh \
+  | bash -s -- --mirror https://gh-proxy.com/
 ```
 
-Then edit `etc/config.py`, set `SUB_URL`, and run `mihomo-update` (Linux: `sudo systemctl start mihomo-update`).
+The installer downloads the architecture-matched release binary into `/usr/local/bin/mihomo-panel` and runs `mihomo-panel init` and `mihomo-panel service install`. It is idempotent.
 
-On Windows the core must run as Administrator for TUN, e.g. `mihomo.exe -d "$env:APPDATA\mihomo"`,
-or install it as a service with NSSM. `PROCESS-NAME` matches exe names (`chrome.exe`) on Windows and
-`/proc/<pid>/comm` (`chrome`) on Linux.
+### Windows
 
-## Bookmarks
+```powershell
+powershell -ExecutionPolicy Bypass -File .\install.ps1
+# Mirror: .\install.ps1 -Mirror https://gh-proxy.com/
+```
 
-Put these in a browser folder (import `extras/bookmarks.html` for Chrome/Edge/Firefox):
+### Docker Compose
 
-1. `http://127.0.0.1:9091/` — daily driver
-2. `http://127.0.0.1:9090/ui/` — connections, rules, logs
-3. `http://127.0.0.1:9092/` — fallback UI
+```bash
+export MWP_UID=$(id -u) MWP_GID=$(id -g)
+docker compose up -d --build
+```
 
-## Uninstall
+Uses `network_mode: host` to reach the host mihomo controller at `127.0.0.1:9090` and mounts the host `/etc/mihomo` directory. A `/healthz` health check is built in.
 
-`./uninstall.sh` or `.\uninstall.ps1` removes services, links, shortcuts and build artefacts;
-`config.yaml`, `app-proxy.list` and `guard.conf` are kept.
+### Manual install from a release
 
-MIT licensed.
+Download the archive for your platform (`linux_amd64`, `linux_arm64`, `windows_amd64`, `darwin_amd64`, `darwin_arm64`) from [Releases](https://github.com/connectedGraph/mihomo-web-panel/releases), then:
+
+```bash
+sudo install -m755 mihomo-panel /usr/local/bin/mihomo-panel
+mihomo-panel init
+sudo mihomo-panel service install
+mihomo-panel service status
+```
+
+Open `http://127.0.0.1:9091/`.
+
+### Requirements
+
+- **mihomo v1.18+** with an accessible `external-controller` (default `127.0.0.1:9090`).
+- Linux TUN requires root/CAP_NET_ADMIN; the kernel usually runs as `mihomo.service`.
+- The panel never reinstalls or overwrites your kernel service; it only uses the controller API.
+
+## Screenshots
+
+| Subscription & rules | Guard & security |
+|---|---|
+| ![Rules](docs/images/panel-settings.png) | ![Guard](docs/images/panel-guard.png) |
+
+## Configuration
+
+The main config is `panel.yaml` in the mihomo working directory (`/etc/mihomo/panel.yaml`, mode 0600, git-ignored). `mihomo-panel init` generates it after scanning the existing environment (running process, `config.yaml` controller/secret/ports, subscription URL candidates).
+
+Key sections: `server` (listen, auth_token), `mihomo` (dir, bin, controller, secret, mixed_port, service_name/control), `subscription` (url, user_agent, cron), `overlay` (target_group, presets, tun, direct_blocks, proxy_blocks, custom_proxies, preferred_nodes, default_apps), `guard` (probe_url, thresholds, groups, notify).
+
+- Process list: `<mihomo dir>/app-proxy.list`, one process name per line; prefix `!` forces direct (Linux uses comm names, Windows uses exe names).
+- Legacy Python configs: `mihomo-panel migrate --from etc/config.py --out panel.yaml`.
+
+## CLI
+
+| Command | Description |
+|---|---|
+| `mihomo-panel init` | Detect existing mihomo environment, back up and generate `panel.yaml` |
+| `mihomo-panel serve [--with-guard]` | Run the web panel, API and optional embedded guard |
+| `mihomo-panel guard [--once]` | Run the guard standalone |
+| `mihomo-panel apply [--dry-run] [--print]` | Overlay local rules, validate, hot-reload, close stale connections |
+| `mihomo-panel update [--dry-run]` | Fetch subscription, overlay, validate, replace atomically, hot-reload |
+| `mihomo-panel service install\|uninstall\|status` | Cross-platform autostart service management |
+| `mihomo-panel migrate --from etc/config.py` | Static migration from legacy config |
+| `mihomo-panel version` | Print version and commit |
+
+## Development
+
+```bash
+make frontend   # npm ci && npm run build (includes tsc --noEmit)
+make build      # single binary with embedded web/dist
+make test       # go test -race ./...
+make vet
+make lint
+make snapshot   # goreleaser snapshot: 5 platform archives + checksums.txt
+```
+
+More: [CONTRIBUTING.md](CONTRIBUTING.md), [SECURITY.md](SECURITY.md), [AGENTS.md](AGENTS.md), [docs/](docs/).
+
+## License
+
+[MIT](LICENSE)
